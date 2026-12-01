@@ -21,6 +21,9 @@
         android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
+        <!-- Auto-update and notices from apps.gustavolara.pro (gl-updater). -->
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="ultratube" />
+        <meta-data android:name="pro.gustavolara.apps.NOTIFICATION_ICON" android:resource="@drawable/ic_ultratube_notification" />
         <activity
             android:name="com.ppplayer.app.MainActivity"
             android:exported="true"

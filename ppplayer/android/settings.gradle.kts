@@ -37,3 +37,6 @@ rootProject.name = "Ultratube"
 include(":app")
 include(":ultratube-media")
 project(":ultratube-media").projectDir = file("../../android/media")
+// Auto-update module, vendored once in android/gl-updater (apps-hub/tools/sync-android.sh).
+include(":gl-updater")
+project(":gl-updater").projectDir = file("../../android/gl-updater")

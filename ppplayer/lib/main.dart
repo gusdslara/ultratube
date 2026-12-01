@@ -19,6 +19,8 @@ import 'core/playback/media_handler.dart';
 import 'core/services/settings_provider.dart';
 import 'core/playback/media_sync_service.dart';
 import 'core/services/dock_menu_service.dart';
+import 'core/services/gl_updater.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'core/metrics/cache_metrics.dart';
 import 'core/playback/pip_handler.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -207,6 +209,11 @@ void main() async {
       child: const _AppLifecycleLogger(child: PpPlayerApp()),
     ),
   );
+
+  // Atualização automática do desktop (apps.gustavolara.pro); celular/relógio usam o gl-updater nativo.
+  if (Platform.isWindows || Platform.isLinux) {
+    unawaited(PackageInfo.fromPlatform().then((info) => GlUpdater.start('ultratube', info.version)));
+  }
 }
 
 class _AppLifecycleLogger extends StatefulWidget {

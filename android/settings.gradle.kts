@@ -4,3 +4,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "UltratubeAndroid"
 include(":media", ":wear")
+include(":gl-updater")

@@ -75,6 +75,7 @@ flutter {
 
 dependencies {
     implementation(project(":ultratube-media"))
+    implementation(project(":gl-updater"))
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
 }
