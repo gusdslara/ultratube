@@ -178,7 +178,7 @@ Release signing: create `ppplayer/android/key.properties` and/or `android/key.pr
 `storeFile`, `storePassword`, `keyAlias` and `keyPassword` (never committed). Without them, release
 builds fall back to the debug key. On Windows, `flutter pub get` needs Developer Mode (symlinks).
 
-Both Android release builds update themselves from `apps.gustavolara.pro` (module `android/gl-updater`,
+Both Android release builds check `apps.gustavolara.pro` on start and ask before updating (module `android/gl-updater`,
 app id `ultratube`). Raise the version code, then publish the phone APK with
 `../apps-hub/publish.py android ultratube ppplayer/build/app/outputs/flutter-apk/app-release.apk` and the
 watch APK with `../apps-hub/publish.py android ultratube android/wear/build/outputs/apk/release/wear-release.apk --channel wearos`.

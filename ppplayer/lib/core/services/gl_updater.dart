@@ -13,8 +13,10 @@ class GlUpdater {
   static const _sh = r'''
 #!/bin/sh
 # gl-update.sh — atualizador desktop (Linux) dos apps em apps.gustavolara.pro.
-# Disparado em segundo plano pelo app ao abrir (gl_updater.h). Baixa a versão nova, confere o SHA-256
-# e aplica quando o app fecha: troca o AppImage, extrai o .tar.gz/.zip por cima da pasta ou abre o pacote.
+# Disparado em segundo plano pelo app ao abrir (gl_updater.h). Havendo versão nova, PERGUNTA se quer
+# atualizar (kdialog, zenity ou notify-send com botões; "Agora não" adia 24 h). Aceitando, baixa, confere o
+# SHA-256 e aplica: troca o AppImage (vale na próxima abertura) ou extrai o .tar.gz/.zip por cima da pasta
+# quando o app fecha. Os dados do usuário (fora da pasta do app) não são tocados.
 # Uso: gl-update.sh <base-url> <app-id> <versão-atual> <target> <caminho-instalado> <pid>
 set -u
 BASE=$1 APP=$2 CUR=$3 TARGET=$4 ROOT=$5 PID=$6
@@ -44,14 +46,45 @@ NAME=$(printf '%s\n' "$BLOCK" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | head 
 [ -n "$URL" ] && [ -n "$SHA" ] || exit 0
 [ -n "$NAME" ] || NAME=$(basename "$URL")
 
+notify() { command -v notify-send >/dev/null 2>&1 && notify-send -a "$APP" "$1" "$2" 2>/dev/null; :; }
+
+# "Agora não" adia esta versão por 24 h.
+NOW=$(date +%s)
+if [ -f "$STATE/snooze" ]; then
+  read -r SV ST < "$STATE/snooze" 2>/dev/null || SV=
+  [ "$SV" = "$VER" ] && [ "$NOW" -lt "${ST:-0}" ] 2>/dev/null && exit 0
+fi
+case "${LANG:-}" in
+  pt*) T="Atualização disponível"; Q="$APP $VER está disponível (você tem $CUR). Atualizar agora? Seus dados são mantidos."; Y="Atualizar"; N="Agora não" ;;
+  es*) T="Actualización disponible"; Q="$APP $VER está disponible (tienes $CUR). ¿Actualizar ahora? Tus datos se mantienen."; Y="Actualizar"; N="Ahora no" ;;
+  *) T="Update available"; Q="$APP $VER is available (you have $CUR). Update now? Your data is kept."; Y="Update"; N="Not now" ;;
+esac
+# 0 = sim, 1 = não, 2 = sem como perguntar
+ask() {
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 2
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "$T" --yes-label "$Y" --no-label "$N" --yesno "$Q" 2>/dev/null; [ $? = 0 ] && return 0 || return 1
+  fi
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --question --title="$T" --text="$Q" --ok-label="$Y" --cancel-label="$N" 2>/dev/null; [ $? = 0 ] && return 0 || return 1
+  fi
+  if command -v notify-send >/dev/null 2>&1 && notify-send --help 2>&1 | grep -q -- '--action'; then
+    R=$(timeout 600 notify-send -a "$APP" -A yes="$Y" -A no="$N" --wait "$T" "$Q" 2>/dev/null)
+    [ "$R" = yes ] && return 0 || return 1
+  fi
+  return 2
+}
+ask; A=$?
+if [ "$A" = 1 ]; then echo "$VER $((NOW + 86400))" > "$STATE/snooze"; exit 0; fi
+# Sem diálogo gráfico disponível: segue como antes (baixa e aplica ao fechar) e só avisa.
+rm -f "$STATE/snooze"
+
 FILE="$STATE/$VER-$NAME"
 if [ ! -f "$FILE" ] || [ "$(sha256sum "$FILE" | cut -d' ' -f1)" != "$SHA" ]; then
   curl -fsSL --retry 3 -C - -o "$FILE.part" "$URL" || exit 0
   [ "$(sha256sum "$FILE.part" | cut -d' ' -f1)" = "$SHA" ] || { rm -f "$FILE.part"; exit 0; }
   mv -f "$FILE.part" "$FILE"
 fi
-
-notify() { command -v notify-send >/dev/null 2>&1 && notify-send -a "$APP" "$1" "$2" 2>/dev/null; :; }
 
 case "$NAME" in
   *.AppImage)
@@ -86,8 +119,9 @@ cp -a "$SRC/." "$ROOT/" && rm -rf "$STAGE" "$FILE"
 
   static const _ps1 = r'''
 # gl-update.ps1 — atualizador desktop (Windows) dos apps em apps.gustavolara.pro.
-# Disparado em segundo plano pelo app ao abrir (gl_updater.h). Baixa a versão nova, confere o SHA-256
-# e aplica quando o app fecha: extrai o .zip por cima da pasta ou roda o instalador em modo silencioso.
+# Disparado em segundo plano pelo app ao abrir (gl_updater.h). Havendo versão nova, PERGUNTA se quer
+# atualizar ("Agora não" adia 24 h). Aceitando, baixa, confere o SHA-256 e aplica quando o app fecha:
+# extrai o .zip por cima da pasta ou roda o instalador em modo silencioso. Dados do usuário ficam.
 # Uso: gl-update.ps1 <base-url> <app-id> <versão-atual> <target> <pasta-instalada> <pid>
 param($Base, $App, $Cur, $Target, $Root, $ProcId)
 $ErrorActionPreference = 'Stop'
@@ -114,6 +148,26 @@ try {
   $f = $m.files.$Target
   if (-not $f -or -not $f.url -or -not $f.sha256) { exit 0 }
   $name = if ($f.name) { $f.name } else { Split-Path $f.url -Leaf }
+
+  # "Agora não" adia esta versão por 24 h.
+  $snooze = Join-Path $state 'snooze'
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  if (Test-Path $snooze) {
+    $sv = (Get-Content $snooze -Raw).Trim().Split(' ')
+    if ($sv[0] -eq $ver -and $now -lt [long]$sv[1]) { exit 0 }
+  }
+  $lang = (Get-UICulture).TwoLetterISOLanguageName
+  switch ($lang) {
+    'pt' { $t = 'Atualização disponível'; $q = "$App $ver está disponível (você tem $Cur).`n`nAtualizar agora? Seus dados são mantidos." }
+    'es' { $t = 'Actualización disponible'; $q = "$App $ver está disponible (tienes $Cur).`n`n¿Actualizar ahora? Tus datos se mantienen." }
+    default { $t = 'Update available'; $q = "$App $ver is available (you have $Cur).`n`nUpdate now? Your data is kept." }
+  }
+  Add-Type -AssemblyName System.Windows.Forms
+  $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+  $r = [System.Windows.Forms.MessageBox]::Show($owner, $q, $t, 'YesNo', 'Information')
+  $owner.Dispose()
+  if ($r -ne 'Yes') { Set-Content -Path $snooze -Value "$ver $($now + 86400)"; exit 0 }
+  if (Test-Path $snooze) { Remove-Item -Force $snooze }
   $file = Join-Path $state "$ver-$name"
   if (-not (Test-Path $file) -or (Get-FileHash $file -Algorithm SHA256).Hash.ToLower() -ne $f.sha256) {
     Invoke-WebRequest -UseBasicParsing -OutFile "$file.part" $f.url

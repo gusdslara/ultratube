@@ -179,7 +179,7 @@ No Windows, o `flutter pub get` precisa do Modo de Desenvolvedor ligado (links s
 Para o build release assinado, crie `ppplayer/android/key.properties` com `storeFile`,
 `storePassword`, `keyAlias` e `keyPassword`; sem ele, o release usa a chave de debug.
 
-Os builds release Android se atualizam sozinhos por `apps.gustavolara.pro` (módulo `android/gl-updater`, id `ultratube`).
+Os builds release Android consultam `apps.gustavolara.pro` ao abrir e perguntam antes de atualizar (módulo `android/gl-updater`, id `ultratube`).
 Depois de aumentar o versionCode: `../apps-hub/publish.py android ultratube ppplayer/build/app/outputs/flutter-apk/app-release.apk`
 (celular) e `../apps-hub/publish.py android ultratube android/wear/build/outputs/apk/release/wear-release.apk --channel wearos` (relógio).
 

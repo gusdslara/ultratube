@@ -10,7 +10,7 @@ val keystore = Properties().apply { if (keystoreFile.exists()) keystoreFile.inpu
 android {
     namespace = "app.ultratube.wear"
     compileSdk = libs.versions.compileSdk.get().toInt()
-    defaultConfig { applicationId = "app.ultratube.wear"; minSdk = libs.versions.minSdkWear.get().toInt(); targetSdk = 35; versionCode = 8; versionName = "0.5.2"; testInstrumentationRunner = "app.ultratube.wear.CatalogSmoke" }
+    defaultConfig { applicationId = "app.ultratube.wear"; minSdk = libs.versions.minSdkWear.get().toInt(); targetSdk = 35; versionCode = 9; versionName = "0.5.3"; testInstrumentationRunner = "app.ultratube.wear.CatalogSmoke" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     signingConfigs {
