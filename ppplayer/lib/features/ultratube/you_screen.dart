@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/yt_models.dart';
 import '../../core/downloads/ultratube_downloads.dart';
+import '../downloads/downloads_screen.dart' show downloadItem, playDownload;
 import '../../core/services/settings_provider.dart';
 import '../../core/theme/ultratube_theme.dart';
 import '../../core/ultratube/feeds.dart';
@@ -29,7 +30,9 @@ class YouScreen extends ConsumerWidget {
     final saved = ref.watch(savedPlaylistsProvider);
     final liked = ref.watch(likedProvider);
     final downloads = ref.watch(downloadsProvider).value ?? const <DownloadJob>[];
-    final doneDownloads = downloads.where((d) => d.state == DownloadState.done).length;
+    final offline = [for (final d in downloads) if (d.state == DownloadState.done) d];
+    final doneDownloads = offline.length;
+    final downloading = downloads.where((d) => d.active).length;
     final subs = ref.watch(subscriptionsProvider).length;
     final account = ref.watch(youtubeAccountProvider);
 
@@ -64,6 +67,31 @@ class YouScreen extends ConsumerWidget {
                     ),
                   ),
           ),
+          if (UltratubeDownloads.supported)
+            _Section(
+              title: 'Downloads',
+              onMore: () => context.push('/downloads'),
+              moreLabel: offline.isEmpty ? 'Abrir' : 'Ver tudo',
+              child: offline.isEmpty
+                  ? _Empty(
+                      downloading > 0
+                          ? 'Baixando $downloading ${downloading == 1 ? 'item' : 'itens'}…'
+                          : 'Toque em "Baixar" num vídeo: ele passa a tocar na hora, sem internet',
+                    )
+                  : SizedBox(
+                      height: 150,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: UT.s4),
+                        itemCount: offline.length.clamp(0, 20),
+                        separatorBuilder: (_, _) => const SizedBox(width: UT.s3),
+                        itemBuilder: (context, i) => _SmallCard(
+                          item: downloadItem(offline[i]),
+                          onTap: () => playDownload(context, ref, offline[i], offline),
+                        ),
+                      ),
+                    ),
+            ),
           _Section(
             title: 'Playlists',
             onMore: () => saveToNewPlaylist(context, ref, const []),
@@ -102,7 +130,12 @@ class YouScreen extends ConsumerWidget {
           SliverList.list(
             children: [
               const SizedBox(height: UT.s2),
-              _Row(icon: Icons.download_outlined, title: 'Downloads', subtitle: '$doneDownloads offline', onTap: () => context.push('/downloads')),
+              _Row(
+                icon: Icons.download_outlined,
+                title: 'Downloads',
+                subtitle: downloading > 0 ? '$doneDownloads no aparelho · baixando $downloading' : '$doneDownloads no aparelho',
+                onTap: () => context.push('/downloads'),
+              ),
               _Row(icon: Icons.history, title: 'Histórico', onTap: () => context.push('/history')),
               _Row(icon: Icons.subscriptions_outlined, title: 'Inscrições', subtitle: '$subs canais', onTap: () => context.go('/subscriptions')),
               _Row(icon: Icons.library_music_outlined, title: 'Arquivos do aparelho', subtitle: 'Músicas e vídeos locais', onTap: () => context.push('/library')),
@@ -178,13 +211,15 @@ class _SettingsSheet extends ConsumerWidget {
     final audioQuality = ref.watch(audioQualityProvider);
     final audioOnly = ref.watch(audioOnlyProvider);
     final dataSaver = ref.watch(mobileDataSaverProvider);
+    final autoDownload = ref.watch(autoDownloadProvider);
     final autoplay = ref.watch(ultratubeAutoplayProvider);
     final skip = ref.watch(sponsorSkipProvider);
     final pip = ref.watch(settingsProvider.select((s) => s.continuePlaybackInPip));
     ref.watch(historyProvider);
     final history = ref.read(historyProvider.notifier);
     return SafeArea(
-      child: Column(
+      child: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -234,6 +269,17 @@ class _SettingsSheet extends ConsumerWidget {
               ref.read(settingsProvider.notifier).setPlayerView(v ? PlayerView.artwork : PlayerView.video);
             },
           ),
+          if (UltratubeDownloads.supported)
+            SwitchListTile(
+              secondary: const Icon(Icons.download_for_offline_outlined),
+              title: const Text('Baixar o que eu assistir'),
+              subtitle: const Text(
+                'No Wi-Fi, guarda cada vídeo e música que você tocar (Shorts e lives não). '
+                'Da próxima vez, mesmo vindo do feed, toca do aparelho sem gastar internet.',
+              ),
+              value: autoDownload,
+              onChanged: ref.read(autoDownloadProvider.notifier).set,
+            ),
           SwitchListTile(
             secondary: const Icon(Icons.signal_cellular_alt),
             title: const Text('Economia na rede móvel'),
@@ -286,6 +332,7 @@ class _SettingsSheet extends ConsumerWidget {
           ),
           const SizedBox(height: UT.s4),
         ],
+        ),
       ),
     );
   }
@@ -337,14 +384,15 @@ class _Empty extends StatelessWidget {
 }
 
 class _SmallCard extends StatelessWidget {
-  const _SmallCard({required this.item});
+  const _SmallCard({required this.item, this.onTap});
   final YtItem item;
+  final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) => SizedBox(
     width: 160,
     child: InkWell(
       borderRadius: BorderRadius.circular(UT.rSm),
-      onTap: () => openItem(context, item),
+      onTap: onTap ?? () => openItem(context, item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

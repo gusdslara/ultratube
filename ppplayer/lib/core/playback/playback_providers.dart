@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +18,8 @@ import '../ultratube/ultratube_store.dart';
 import '../services/settings_provider.dart';
 import '../local_library/local_library_service.dart';
 import 'local_file_playback_controller.dart';
+import '../downloads/auto_download.dart';
+import '../downloads/offline_media.dart';
 import '../network_outputs/network_output_providers.dart';
 import '../db/app_database.dart' show appDatabaseProvider;
 import '../ultratube/ultratube_platform.dart';
@@ -162,7 +166,11 @@ final localPlaybackControllerProvider = Provider<PlaybackController>((ref) {
       skipEnabled: () => ref.read(sponsorSkipProvider),
       onSkip: (segment) =>
           LocalLibraryService.showNotice('${segment.label} pulado'),
+      offline: OfflineMedia.lookup,
+      onOfflineFailed: OfflineMedia.markBroken,
+      onStreamed: (track, video) => AutoDownload.onStreamed(ref, track.id, video),
     );
+    unawaited(OfflineMedia.ensureLoaded());
     engine = native;
     void refresh() => native.refreshVideoMode().catchError((Object error) {
       debugPrint('Ultratube: não foi possível alternar vídeo: $error');

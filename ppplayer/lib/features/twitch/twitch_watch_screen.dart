@@ -625,11 +625,31 @@ class _TwitchVideoSlotState extends ConsumerState<_TwitchVideoSlot> {
                   Positioned(
                     top: 4,
                     left: 4,
-                    child: IconButton(
-                      tooltip: 'Minimizar',
-                      color: Colors.white,
-                      icon: const Icon(Icons.keyboard_arrow_down),
-                      onPressed: () => widget.fullscreen ? widget.onFullscreen() : context.pop(),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Minimizar',
+                          color: Colors.white,
+                          icon: const Icon(Icons.keyboard_arrow_down),
+                          onPressed: () => widget.fullscreen ? widget.onFullscreen() : context.pop(),
+                        ),
+                        IconButton(
+                          tooltip: 'Fechar',
+                          color: Colors.white,
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () {
+                            final player = ref.read(playerProvider.notifier);
+                            if (widget.fullscreen) widget.onFullscreen();
+                            if (context.canPop()) {
+                              context.pop();
+                            } else {
+                              context.go('/twitch');
+                            }
+                            player.closePlayer();
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   Positioned(

@@ -12,12 +12,15 @@ import '../models/playback_queue.dart';
 import '../models/resolved_video_candidate.dart';
 import '../playback/playback_providers.dart';
 import '../playback/pip_handler.dart';
+import '../playback/media_handler.dart' show audioHandlerProvider;
+import '../playback/media_sync_service.dart' show mediaSyncServiceProvider;
 import '../api/spotify_repository.dart';
 import '../api/ultratube_catalog.dart';
 import '../playback/ultratube_playback_controller.dart'
     show UltratubeResolveCache, isTransientResolveError;
 import 'package:flutter/services.dart' show PlatformException;
 import '../ultratube/ultratube_store.dart';
+import '../downloads/offline_media.dart';
 import '../services/settings_provider.dart';
 import '../network_streams/network_stream_service.dart';
 import '../db/app_database.dart' show appDatabaseProvider;
@@ -467,6 +470,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (nextTrack.sourceType != TrackSourceType.online) return;
       final ytId = nextTrack.youtubeVideoId;
       if (ytId != null && nextTrack.spotifyId.contains(':')) {
+        // Downloaded: it plays from the device, nothing to resolve.
+        if (OfflineMedia.has(ytId)) return;
         // Resolve the next stream ahead of time so "up next" starts instantly.
         final profile = readStreamProfile(ref.read);
         UltratubeResolveCache.warm(
@@ -1295,6 +1300,43 @@ class PlayerNotifier extends Notifier<PlayerState> {
     state = state.copyWith(playbackQueue: state.playbackQueue.insertNext(t));
     _scheduleSaveState();
     _evaluateAutoplay();
+  }
+
+  /// Closes the player (the X of the mini player / watch page): stops what
+  /// is playing and empties the queue, so the mini player and the system
+  /// media notification go away.
+  Future<void> closePlayer() async {
+    _playbackGeneration++;
+    _userIntentPlay = false;
+    _startRequestedAt = null;
+    _pendingSeek = null;
+    _isRecovering = false;
+    state = state.copyWith(
+      playbackQueue: const PlaybackQueue(),
+      isPlaying: false,
+      isLoadingVideo: false,
+      clearLoadError: true,
+      videoId: null,
+      position: Duration.zero,
+      duration: Duration.zero,
+      buffered: Duration.zero,
+      subtitleUri: null,
+    );
+    _saveTimer?.cancel();
+    _persistenceWork = _saveState();
+    try {
+      ref.read(mediaSyncServiceProvider).closed();
+    } catch (_) {}
+    try {
+      await _controller.stop();
+    } catch (error) {
+      debugPrint('PlayerNotifier: stop on close failed: $error');
+    }
+    try {
+      await ref.read(audioHandlerProvider).stop();
+    } catch (_) {
+      // No system media session (tests, desktop without audio_service).
+    }
   }
 
   /// Drops everything after the current item (YouTube "clear queue").

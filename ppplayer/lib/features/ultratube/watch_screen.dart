@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/ai/video_assistant.dart';
 import '../../core/api/ultratube_catalog.dart';
+import '../../core/downloads/offline_media.dart';
 import '../../core/downloads/ultratube_downloads.dart';
 import '../../core/live/live_chat.dart';
 import '../../core/player/player_provider.dart';
@@ -148,9 +149,13 @@ class _WatchScreenState extends ConsumerState<WatchScreen> with WidgetsBindingOb
     final current = ref.read(playerProvider).currentTrack?.youtubeVideoId;
     if (startPlayback && current != id) {
       // Picture on, unless the viewer chose "Só áudio" (that choice sticks
-      // across videos; setPlayerView keeps showVideo in sync).
+      // across videos; setPlayerView keeps showVideo in sync) or only the
+      // audio of this video is downloaded: that copy plays right away
+      // instead of streaming the picture.
+      await OfflineMedia.ensureLoaded();
+      final audioDownloadOnly = OfflineMedia.audioFile(id) != null && OfflineMedia.videoFile(id) == null;
       await ref.read(settingsProvider.notifier).setPlayerView(
-        ref.read(audioOnlyProvider) ? PlayerView.artwork : PlayerView.video,
+        ref.read(audioOnlyProvider) || audioDownloadOnly ? PlayerView.artwork : PlayerView.video,
       );
       final track = (item ?? YtItem(kind: YtKind.video, url: 'https://www.youtube.com/watch?v=$id', title: '')).toTrack();
       // Goes in right after the current item; the queue is kept.
@@ -217,6 +222,26 @@ class _WatchScreenState extends ConsumerState<WatchScreen> with WidgetsBindingOb
     _measure();
   }
 
+  /// X on the player: stop, empty the queue and leave the page.
+  Future<void> _close() async {
+    HapticFeedback.lightImpact();
+    // Read before leaving: this page's ref is gone once it is popped.
+    final player = ref.read(playerProvider.notifier);
+    if (_fullscreen) {
+      setState(() => _fullscreen = false);
+      await _restoreSystemUi();
+    }
+    // Leave first, so this page doesn't follow the emptied queue.
+    if (mounted) {
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/home');
+      }
+    }
+    await player.closePlayer();
+  }
+
   Future<void> _restoreSystemUi() async {
     ref.read(isFullscreenProvider.notifier).setFullscreen(false);
     if (isUltratubeDesktop) {
@@ -256,6 +281,7 @@ class _WatchScreenState extends ConsumerState<WatchScreen> with WidgetsBindingOb
       item: _item,
       fullscreen: immersive,
       onFullscreen: _toggleFullscreen,
+      onClose: _close,
       live: _isLive,
       session: _live,
     );
@@ -458,14 +484,29 @@ class _WatchScreenState extends ConsumerState<WatchScreen> with WidgetsBindingOb
                 if (_error != null && video == null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text('Detalhes indisponíveis: $_error', style: TextStyle(color: colors.error, fontSize: 12)),
+                    child: OfflineMedia.has(_id)
+                        ? Row(
+                            children: [
+                              Icon(Icons.cloud_off_outlined, size: 16, color: colors.onSurfaceVariant),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Tocando do aparelho. Comentários e relacionados voltam com a internet.',
+                                  style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+                                ),
+                              ),
+                              TextButton(onPressed: () => _open(_id, null, startPlayback: false), child: const Text('Tentar')),
+                            ],
+                          )
+                        : Text('Detalhes indisponíveis: $_error', style: TextStyle(color: colors.error, fontSize: 12)),
                   ),
                 const SizedBox(height: 8),
               ],
             ),
           ),
         ),
-        if (video != null && related) SliverList.list(children: _nextRows()),
+        // Offline (a download playing without network) the queue still shows.
+        if (related && (video != null || _error != null)) SliverList.list(children: _nextRows()),
         const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
     );
@@ -532,6 +573,9 @@ class _Actions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final audioOnly = ref.watch(audioOnlyProvider);
+    ref.watch(offlineMediaProvider);
+    final id = item.videoId;
+    final downloaded = id != null && OfflineMedia.has(id);
     Widget pill(IconData icon, String label, VoidCallback? onTap, {bool active = false}) {
       return Padding(
         padding: const EdgeInsets.only(right: 8),
@@ -577,7 +621,9 @@ class _Actions extends ConsumerWidget {
           pill(Icons.bookmark_add_outlined, 'Salvar', () => showAddToPlaylist(context, item)),
           pill(Icons.queue_music, 'Fila', () => showQueueSheet(context)),
           if (UltratubeDownloads.supported && !live)
-            pill(Icons.download_outlined, 'Baixar', () => showDownloadOptions(context, track)),
+            downloaded
+                ? pill(Icons.download_done, 'Baixado', () => context.push('/downloads'), active: true)
+                : pill(Icons.download_outlined, 'Baixar', () => showDownloadOptions(context, track)),
           pill(
             audioOnly ? Icons.headphones : Icons.headphones_outlined,
             'Só áudio',
@@ -867,6 +913,7 @@ class _VideoSlot extends ConsumerStatefulWidget {
     required this.item,
     required this.fullscreen,
     required this.onFullscreen,
+    required this.onClose,
     this.live = false,
     this.session,
   });
@@ -874,6 +921,7 @@ class _VideoSlot extends ConsumerStatefulWidget {
   final YtItem? item;
   final bool fullscreen;
   final VoidCallback onFullscreen;
+  final VoidCallback onClose;
   final bool live;
   final LiveSession? session;
   @override
@@ -1134,11 +1182,22 @@ class _VideoSlotState extends ConsumerState<_VideoSlot> {
                     Positioned(
                       top: 4,
                       left: 4,
-                      child: IconButton(
-                        tooltip: 'Minimizar',
-                        color: Colors.white,
-                        icon: const Icon(Icons.keyboard_arrow_down),
-                        onPressed: () => widget.fullscreen ? widget.onFullscreen() : context.pop(),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Minimizar',
+                            color: Colors.white,
+                            icon: const Icon(Icons.keyboard_arrow_down),
+                            onPressed: () => widget.fullscreen ? widget.onFullscreen() : context.pop(),
+                          ),
+                          IconButton(
+                            tooltip: 'Fechar vídeo',
+                            color: Colors.white,
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: widget.onClose,
+                          ),
+                        ],
                       ),
                     ),
                     Positioned(

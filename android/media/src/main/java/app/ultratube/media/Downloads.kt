@@ -152,47 +152,20 @@ object Downloads {
         current = id to canceled
         val temps = mutableListOf<File>()
         try {
-            val info = StreamInfo.getInfo(ServiceList.YouTube, job.getString("url"))
-            val dir = directory(context)
-            val artist = Catalog.artistName(info.uploaderName)
-            val base = safeName("$artist - ${info.name}").ifBlank { id }
-            val coverFile = File(dir, "$id.jpg")
-            runCatching { info.thumbnails.maxByOrNull { it.width }?.url?.let { fetch(it, coverFile, canceled) { _, _ -> } } }
-            val audio = bestAudio(info.audioStreams) ?: throw IOException("Áudio indisponível para este conteúdo")
-            val output: File
-            if (job.optBoolean("video")) {
-                val maxHeight = job.optInt("maxHeight", 1080).coerceAtLeast(144)
-                val videoOnly = info.videoOnlyStreams.filter { it.isUrl && it.format == MediaFormat.MPEG_4 && it.height in 1..maxHeight }
-                    .maxWithOrNull(compareBy<VideoStream>({ it.height }, { it.fps }, { it.bitrate }))
-                output = uniqueFile(dir, base, "mp4")
-                temps += output // removed on failure; detached below on success
-                if (videoOnly != null && audio.format == MediaFormat.M4A) {
-                    val v = File(dir, "$id.video.part").also { temps += it }
-                    val a = File(dir, "$id.audio.part").also { temps += it }
-                    val total = (videoOnly.itagItem?.contentLength ?: 0L) + (audio.itagItem?.contentLength ?: 0L)
-                    var videoBytes = 0L
-                    fetch(videoOnly.content, v, canceled) { done, size -> videoBytes = done; onProgress(ratio(done, if (total > 0) total else size * 2)) }
-                    fetch(audio.content, a, canceled) { done, _ -> onProgress(ratio(videoBytes + done, if (total > 0) total else videoBytes * 2)) }
-                    mux(v, a, output)
-                } else {
-                    val muxed = info.videoStreams.filter { it.isUrl && !it.isVideoOnly && it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
-                        ?: throw IOException("Vídeo indisponível para download")
-                    fetch(muxed.content, output, canceled) { done, size -> onProgress(ratio(done, size)) }
+            // YouTube refuses some stream URLs (HTTP 403) now and then; a
+            // fresh extraction usually gets working ones.
+            var attempt = 0
+            while (true) {
+                try {
+                    runOnce(context, job, id, canceled, temps, onProgress)
+                    break
+                } catch (error: IOException) {
+                    val refused = error.message?.contains("HTTP 403") == true
+                    if (!refused || canceled.get() || ++attempt >= 3) throw error
+                    android.util.Log.i("Ultratube", "download $id: HTTP 403, nova tentativa $attempt")
+                    temps.forEach { it.delete() }; temps.clear()
+                    Thread.sleep(1500L * attempt)
                 }
-                temps -= output
-                update(context, id, false) { put("resolution", "${videoOnly?.height ?: 360}p") }
-            } else {
-                val ext = if (audio.format == MediaFormat.M4A) "m4a" else (audio.format?.suffix ?: "webm")
-                output = uniqueFile(dir, base, ext)
-                temps += output // removed on failure; detached below on success
-                fetch(audio.content, output, canceled) { done, size -> onProgress(ratio(done, size)) }
-                temps -= output
-            }
-            update(context, id) {
-                put("state", DONE); put("progress", 1.0); put("file", output.absolutePath); put("size", output.length())
-                put("title", info.name); put("artist", artist); put("duration", info.duration)
-                if (coverFile.exists()) put("coverFile", coverFile.absolutePath)
-                put("finished", System.currentTimeMillis())
             }
         } catch (error: Throwable) {
             val wasCanceled = canceled.get()
@@ -204,6 +177,51 @@ object Downloads {
         } finally {
             temps.forEach { it.delete() }
             current = null
+        }
+    }
+
+    private fun runOnce(context: Context, job: JSONObject, id: String, canceled: AtomicBoolean, temps: MutableList<File>, onProgress: (Double) -> Unit) {
+        val info = StreamInfo.getInfo(ServiceList.YouTube, job.getString("url"))
+        val dir = directory(context)
+        val artist = Catalog.artistName(info.uploaderName)
+        val base = safeName("$artist - ${info.name}").ifBlank { id }
+        val coverFile = File(dir, "$id.jpg")
+        runCatching { info.thumbnails.maxByOrNull { it.width }?.url?.let { fetch(it, coverFile, canceled) { _, _ -> } } }
+        val audio = bestAudio(info.audioStreams) ?: throw IOException("Áudio indisponível para este conteúdo")
+        val output: File
+        if (job.optBoolean("video")) {
+            val maxHeight = job.optInt("maxHeight", 1080).coerceAtLeast(144)
+            val videoOnly = info.videoOnlyStreams.filter { it.isUrl && it.format == MediaFormat.MPEG_4 && it.height in 1..maxHeight }
+                .maxWithOrNull(compareBy<VideoStream>({ it.height }, { it.fps }, { it.bitrate }))
+            output = uniqueFile(dir, base, "mp4")
+            temps += output // removed on failure; detached below on success
+            if (videoOnly != null && audio.format == MediaFormat.M4A) {
+                val v = File(dir, "$id.video.part").also { temps += it }
+                val a = File(dir, "$id.audio.part").also { temps += it }
+                val total = (videoOnly.itagItem?.contentLength ?: 0L) + (audio.itagItem?.contentLength ?: 0L)
+                var videoBytes = 0L
+                fetch(videoOnly.content, v, canceled) { done, size -> videoBytes = done; onProgress(ratio(done, if (total > 0) total else size * 2)) }
+                fetch(audio.content, a, canceled) { done, _ -> onProgress(ratio(videoBytes + done, if (total > 0) total else videoBytes * 2)) }
+                mux(v, a, output)
+            } else {
+                val muxed = info.videoStreams.filter { it.isUrl && !it.isVideoOnly && it.format == MediaFormat.MPEG_4 }.maxByOrNull { it.height }
+                    ?: throw IOException("Vídeo indisponível para download")
+                fetch(muxed.content, output, canceled) { done, size -> onProgress(ratio(done, size)) }
+            }
+            temps -= output
+            update(context, id, false) { put("resolution", "${videoOnly?.height ?: 360}p") }
+        } else {
+            val ext = if (audio.format == MediaFormat.M4A) "m4a" else (audio.format?.suffix ?: "webm")
+            output = uniqueFile(dir, base, ext)
+            temps += output // removed on failure; detached below on success
+            fetch(audio.content, output, canceled) { done, size -> onProgress(ratio(done, size)) }
+            temps -= output
+        }
+        update(context, id) {
+            put("state", DONE); put("progress", 1.0); put("file", output.absolutePath); put("size", output.length())
+            put("title", info.name); put("artist", artist); put("duration", info.duration)
+            if (coverFile.exists()) put("coverFile", coverFile.absolutePath)
+            put("finished", System.currentTimeMillis())
         }
     }
 

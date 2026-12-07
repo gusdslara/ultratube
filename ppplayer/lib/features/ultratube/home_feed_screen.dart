@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/downloads/ultratube_downloads.dart';
 import '../../core/ultratube/feeds.dart';
 import 'yt_widgets.dart';
 
@@ -62,6 +63,12 @@ class _HomeFeedScreenState extends ConsumerState<HomeFeedScreen> {
                     icon: const Icon(Icons.search),
                     onPressed: () => context.push('/search'),
                   ),
+                  if (UltratubeDownloads.supported)
+                    IconButton(
+                      tooltip: 'Downloads',
+                      icon: const Icon(Icons.download_outlined),
+                      onPressed: () => context.push('/downloads'),
+                    ),
                   IconButton(
                     tooltip: 'Histórico',
                     icon: const Icon(Icons.history),

@@ -488,3 +488,25 @@ Ultratube antes de substituir identidade, assinatura, ícones e endpoints de atu
   converte o HTML do YouTube em texto; o Dart também trata as entidades (iOS).
 - **Relógio**: Letra quebrava ("MediaController method is called from a wrong thread");
   foto da conta saía borrada (pedia 88 px); código de entrada agora numa linha própria.
+
+### Celular — downloads tocam na hora, "Baixar o que eu assistir" e fechar o player (02/12/2026)
+
+- **Download usado em qualquer play**: o controlador do Ultratube procura uma cópia
+  baixada (`OfflineMedia`, índice em memória da fila de downloads) antes de extrair o
+  stream. Vale para feed, busca, fila, relacionados e Shorts. Arquivo com defeito cai
+  para o streaming sozinho. Só o áudio baixado → abre em "Só áudio" a partir do arquivo.
+- **Downloads abre na tela de vídeo normal** (antes ia para o player antigo e trocar a
+  visualização re-extraía o vídeo anterior). Lista no estilo "A seguir", Tocar tudo /
+  Aleatório, filtros, seção "Baixando". Atalhos: ícone no Início, prateleira no Você,
+  botão "Baixado" na tela do vídeo.
+- **"Baixar o que eu assistir"** (Você › Configurações e topo de Downloads, desligado por
+  padrão): só no Wi-Fi, após 20 s tocando o mesmo item, sem Shorts/lives.
+- **Fechar**: X no mini player e nas telas de vídeo (YouTube e Twitch); para, esvazia a
+  fila e tira a notificação (o MediaSync segurava "tocando" por 45 s achando que era
+  transição — agora recebe `closed()`).
+- Downloader nativo: HTTP 403 esporádico do YouTube agora tenta de novo com extração nova
+  (até 3 vezes) antes de marcar falha.
+- Testado no Galaxy A23 (1.0.8 release): play do feed de um vídeo baixado ~0,3 s do toque
+  ao som; pelo Downloads 67 ms; download automático disparou após 20 s; X do mini player e
+  da tela do vídeo removem mini player e notificação. Não testado: sem internet de verdade
+  (modo avião), iOS.

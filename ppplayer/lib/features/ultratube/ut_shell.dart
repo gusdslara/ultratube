@@ -333,7 +333,14 @@ class UtMiniPlayer extends ConsumerWidget {
                       icon: const Icon(Icons.skip_next_rounded, size: 28),
                       onPressed: notifier.skipNext,
                     ),
-                    const SizedBox(width: 2),
+                    IconButton(
+                      tooltip: 'Fechar',
+                      icon: const Icon(Icons.close_rounded, size: 24),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        notifier.closePlayer();
+                      },
+                    ),
                   ],
                 ),
                 Positioned(left: 0, right: 0, bottom: 0, child: _MiniProgress(live: live)),

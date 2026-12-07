@@ -398,6 +398,19 @@ class AudioOnlyNotifier extends Notifier<bool> {
 
 final audioOnlyProvider = NotifierProvider<AudioOnlyNotifier, bool>(AudioOnlyNotifier.new);
 
+/// Keep a copy of every video watched / song heard (on Wi-Fi), so playing it
+/// again — from the feed, search or anywhere — uses the file on the device.
+class AutoDownloadNotifier extends Notifier<bool> {
+  @override
+  bool build() => UltratubeStore.box.get('autoDownload', defaultValue: false) as bool;
+  void set(bool value) {
+    state = value;
+    UltratubeStore.box.put('autoDownload', value);
+  }
+}
+
+final autoDownloadProvider = NotifierProvider<AutoDownloadNotifier, bool>(AutoDownloadNotifier.new);
+
 /// Audio track quality (audio-only playback and the audio half of videos).
 /// Matches `AudioQuality` in the native catalog.
 class AudioQualityNotifier extends Notifier<String> {

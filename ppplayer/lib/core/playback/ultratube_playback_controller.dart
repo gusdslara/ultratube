@@ -15,6 +15,12 @@ typedef ResolveUltratubeMedia =
     });
 typedef LoadSkipSegments = Future<List<SkipSegment>> Function(String id);
 
+/// A downloaded copy of a video: [path] on the device, and whether that file
+/// carries a picture.
+typedef OfflineFile = ({String path, bool video});
+typedef FindOfflineFile =
+    Future<OfflineFile?> Function(String id, {required bool video});
+
 /// Short-lived cache of resolved stream URLs so the next queue item can be
 /// extracted while the current one plays (YouTube URLs live ~6 h).
 class UltratubeResolveCache {
@@ -97,6 +103,9 @@ class UltratubePlaybackController implements PlaybackController {
     this.skipEnabled,
     this.onSkip,
     this.profile,
+    this.offline,
+    this.onOfflineFailed,
+    this.onStreamed,
   }) {
     _engineSubscription = _engine.statusStream.listen(_onEngineStatus);
   }
@@ -122,6 +131,19 @@ class UltratubePlaybackController implements PlaybackController {
   final LoadSkipSegments? segments;
   final bool Function()? skipEnabled;
   final void Function(SkipSegment segment)? onSkip;
+
+  /// Downloaded copy of a video, played instead of streaming it.
+  final FindOfflineFile? offline;
+
+  /// A downloaded file failed to open (it is streamed instead).
+  final void Function(String path)? onOfflineFailed;
+
+  /// An item started streaming from YouTube (not from a download), with or
+  /// without picture. Used to keep a copy of what is watched.
+  final void Function(PlaybackTrack track, bool video)? onStreamed;
+
+  /// Downloaded file now playing for [_original], if any.
+  String? _offlinePath;
   PlaybackTrack? _original;
   int _generation = 0;
   bool _disposed = false;
@@ -187,6 +209,21 @@ class UltratubePlaybackController implements PlaybackController {
       // asking the same client again.
       UltratubeCatalog.fastIds.remove(s.track!.id);
     }
+    final failedFile = _offlinePath;
+    if (failedFile != null &&
+        s.state == PlaybackState.error &&
+        _original != null &&
+        s.track?.id == _original!.id) {
+      // A damaged or deleted download: forget it and stream instead.
+      _offlinePath = null;
+      onOfflineFailed?.call(failedFile);
+      if (!_recovering && _recoveries < _maxRecoveries) {
+        _recovering = true;
+        unawaited(_recover(_original!, s.error));
+      }
+      _statusOut.add(_mask(_restore(s)));
+      return;
+    }
     if (_isCurrentOnline(s)) {
       if (s.position > Duration.zero) _lastPosition = s.position;
       // Stable again: give the next hiccup a full set of attempts.
@@ -223,6 +260,7 @@ class UltratubePlaybackController implements PlaybackController {
       final wantsVideo = video();
       final media = await _resolveWithRetry(track.id, wantsVideo, generation);
       if (_disposed || generation != _generation) return;
+      _offlinePath = null;
       _recoveredAt = resumeAt;
       // Keep masking until the engine has taken over the new attempt; its
       // own errors from here on start the next recovery.
@@ -312,9 +350,25 @@ class UltratubePlaybackController implements PlaybackController {
     await _engine.stop();
     if (_disposed || generation != _generation) return;
     var resolved = track;
+    _offlinePath = null;
+    var streamed = false;
+    var wantsVideo = false;
     if (track.sourceType == PlaybackSourceType.online) {
       unawaited(_loadSegments(track.id, generation));
-      final wantsVideo = video();
+      wantsVideo = video();
+      final local = await _findOffline(track, wantsVideo);
+      if (_disposed || generation != _generation) return;
+      if (local != null) {
+        debugPrint('Ultratube: ${track.id} tocando do download (${local.path})');
+        _original = track;
+        _offlinePath = local.path;
+        await _engine.play(
+          _localTrack(track, local, wantsVideo),
+          startAt: startAt,
+          play: _playWhenReady,
+        );
+        return;
+      }
       final p = _profile();
       final media = profile == null
           ? await _resolveWithRetry(track.id, wantsVideo, generation)
@@ -327,10 +381,44 @@ class UltratubePlaybackController implements PlaybackController {
             );
       if (_disposed || generation != _generation) return;
       resolved = _resolved(track, media, wantsVideo);
+      streamed = resolved.liveStatus != PlaybackLiveStatus.live;
     }
     _original = track;
     await _engine.play(resolved, startAt: startAt, play: _playWhenReady);
+    if (streamed && !_disposed && generation == _generation) {
+      onStreamed?.call(track, wantsVideo);
+    }
   }
+
+  Future<OfflineFile?> _findOffline(PlaybackTrack track, bool wantsVideo) async {
+    final find = offline;
+    if (find == null || track.liveStatus == PlaybackLiveStatus.live) return null;
+    try {
+      return await find(track.id, video: wantsVideo);
+    } catch (error) {
+      debugPrint('Ultratube: busca de download falhou: $error');
+      return null;
+    }
+  }
+
+  /// The downloaded file as a local track. Identity (id, title, cover) stays
+  /// the online item's, so the queue, history and watch page see no change.
+  PlaybackTrack _localTrack(
+    PlaybackTrack track,
+    OfflineFile file,
+    bool wantsVideo,
+  ) => PlaybackTrack(
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    artworkUrl: track.artworkUrl,
+    duration: track.duration,
+    sourceType: PlaybackSourceType.local,
+    localMediaUri: file.path,
+    isVideo: wantsVideo && file.video,
+    liveStatus: track.liveStatus,
+  );
 
   PlaybackTrack _resolved(
     PlaybackTrack track,
@@ -366,10 +454,25 @@ class UltratubePlaybackController implements PlaybackController {
     final generation = ++_generation;
     _recovering = false;
     final wantsVideo = video();
+    final local = await _findOffline(track, wantsVideo);
+    if (_disposed || generation != _generation) return;
+    if (local != null) {
+      // Same file, nothing to switch (audio-only plays the video file too).
+      if (local.path == _offlinePath && !wantsVideo) return;
+      final position = currentStatus.position;
+      _offlinePath = local.path;
+      await _engine.play(
+        _localTrack(track, local, wantsVideo),
+        startAt: position,
+        play: _playWhenReady,
+      );
+      return;
+    }
     // Resolve first. A failed video request must not stop working audio.
     final media = await _resolveWithRetry(track.id, wantsVideo, generation);
     if (_disposed || generation != _generation) return;
     final position = currentStatus.position;
+    _offlinePath = null;
     await _engine.play(
       _resolved(track, media, wantsVideo),
       startAt: position,
@@ -385,6 +488,7 @@ class UltratubePlaybackController implements PlaybackController {
     ++_generation;
     _recovering = false;
     _original = null;
+    _offlinePath = null;
     await _engine.stop();
   }
 

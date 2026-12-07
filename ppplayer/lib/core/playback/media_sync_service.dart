@@ -209,6 +209,14 @@ class MediaSyncService {
     _scheduleGraceCheck();
   }
 
+  /// The viewer closed the player (X): nothing is wanted any more, so the
+  /// stop that follows is not a transition to keep "playing" through.
+  void closed() {
+    _wantsPlay = false;
+    _transitionSince = null;
+    _graceTimer?.cancel();
+  }
+
   /// A stall that never recovers must still end as "not playing" (so the
   /// notification can be dismissed), even if the engine emits nothing more.
   void _scheduleGraceCheck() {
