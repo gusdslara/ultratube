@@ -40,6 +40,11 @@ jobs:
       - name: Build iOS app (release, unsigned)
         run: flutter build ios --release --no-codesign
 
+      - name: Check the update notice is in the app
+        run: |
+          test "$(plutil -extract GLUpdaterAppId raw build/ios/iphoneos/Runner.app/Info.plist)" = ultratube
+          nm build/ios/iphoneos/Runner.app/Runner 2>/dev/null | grep -q GLUpdateNotice || strings - build/ios/iphoneos/Runner.app/Runner | grep -q GLUpdaterAppId
+
       - name: Package IPA
         run: |
           set -euo pipefail
