@@ -1,7 +1,7 @@
 name: ppplayer
 description: "Media player powered by Lucas Veneno."
 publish_to: 'none'
-version: 1.0.10+25
+version: 1.0.11+26
 
 environment:
   sdk: ">=3.12.0 <4.0.0"
