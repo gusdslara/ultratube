@@ -85,3 +85,4 @@ dist/
 # Validation run raw dumps
 docs/validation/**/*-observed/
 docs/validation/**/memory/
+/build
